@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="manifest.json">
+<title>Prompter Cam</title>
+<style>
+:root{--y:#ffe600;--red:#ff3b30}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button{font:inherit;font-weight:600;color:#fff;background:#0009;border:2px solid #fff6;border-radius:999px;min-height:48px;min-width:48px;padding:0 16px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#111}
+#cam.selfie{transform:scaleX(-1)}
+/* prompter box */
+#box{position:fixed;top:env(safe-area-inset-top,0);left:0;right:0;height:40%;overflow:hidden;touch-action:none}
+#box.left{right:50%;height:100%;top:0}
+#box.right{left:50%;height:100%;top:0}
+#text{font-weight:600;line-height:1.3;will-change:transform}
+#text .brk{height:.5em;border-top:2px dashed #fff5;margin:.4em 0 .2em}
+#text .gap{height:.5em}
+#text.ctr{text-align:center}
+#mark{position:absolute;left:0;right:0;height:0;border-top:3px solid var(--y);pointer-events:none}
+#mark::before{content:"";position:absolute;left:0;top:-12px;border:11px solid transparent;border-left:16px solid var(--y)}
+/* bottom bar */
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:10px 10px calc(10px + env(safe-area-inset-bottom,0));background:linear-gradient(transparent,#000a)}
+#rec{width:72px;height:72px;border-radius:50%;border:4px solid #fff;background:transparent;padding:0;display:grid;place-items:center}
+#rec i{display:block;width:54px;height:54px;border-radius:50%;background:var(--red);transition:all .2s}
+#rec.on i{width:28px;height:28px;border-radius:6px}
+#time{position:fixed;bottom:calc(96px + env(safe-area-inset-bottom,0));left:12px;background:var(--red);padding:2px 10px;border-radius:6px;font-weight:700;display:none;font-variant-numeric:tabular-nums}
+#time.on{display:block}
+#count{position:fixed;inset:0;display:none;place-items:center;font-size:30vmin;font-weight:800;color:var(--y);pointer-events:none;text-shadow:0 0 20px #000}
+#spd{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
+/* panels */
+.sheet{position:fixed;inset:0;background:#141414;overflow:auto;padding:16px 16px 100px;display:none;z-index:5}
+.sheet.on{display:block}
+.sheet h2{font-size:24px;margin:4px 0 12px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:10px;position:sticky;top:-16px;background:#141414;padding:8px 0;z-index:1}
+.go{background:var(--y);color:#111;border-color:var(--y)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px 28px;max-width:1100px}
+.picks{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px}
+.picks button{border-radius:10px;text-align:start;padding:8px 12px;line-height:1.25;font-weight:500}
+.picks button[aria-checked=true]{background:#fff;color:#111}
+.picks b{display:block;font-size:13px;opacity:.7}
+textarea{width:100%;min-height:220px;font:16px/1.5 inherit;font-family:inherit;padding:12px;border-radius:10px;border:2px solid #fff4;background:#000;color:#fff}
+label{display:grid;gap:2px;font-size:14px;font-weight:600}
+.row{display:flex;gap:10px;align-items:center}
+input[type=range]{flex:1;height:44px;accent-color:var(--y)}
+output{width:3.6em;text-align:end;font-variant-numeric:tabular-nums;font-weight:400}
+input[type=color]{width:60px;height:44px;border:2px solid #fff4;border-radius:8px;background:none;padding:2px}
+select{font:inherit;min-height:44px;border-radius:8px;background:#000;color:#fff;border:2px solid #fff4;padding:0 10px}
+.chk{display:flex;gap:10px;align-items:center;min-height:44px;font-weight:600;font-size:15px}
+.chk input{width:22px;height:22px;accent-color:var(--y)}
+.meta{font-size:13px;opacity:.7;font-weight:400}
+.dots{display:flex;gap:8px;flex-wrap:wrap}.dots button{width:44px;height:44px;padding:0;border-radius:50%}
+#done video{width:100%;max-height:50vh;background:#000;border-radius:10px}
+.acts{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
+#start{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;z-index:6;background:#000}
+#start h1{font-size:34px;margin:0 0 8px}
+#start p{max-width:30em;opacity:.8}
+#msg{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:#000c;padding:8px 14px;border-radius:8px;display:none;z-index:9;max-width:90vw;text-align:center}
+@media(prefers-reduced-motion:reduce){#rec i{transition:none}}
+</style>
+</head>
+<body>
+<video id="cam" autoplay muted playsinline></video>
+
+<div id="box"><div id="text"></div><div id="mark"></div></div>
+<div id="count"></div>
+<div id="time">0:00</div>
+
+<div id="bar">
+  <button id="setBtn" type="button" aria-label="Script and settings">Script</button>
+  <button id="flip" type="button" aria-label="Switch camera">Flip</button>
+  <button id="slow" type="button" aria-label="Slower">−</button>
+  <button id="rec" type="button" aria-label="Record"><i></i></button>
+  <button id="fast" type="button" aria-label="Faster">+</button>
+  <button id="spd" type="button" aria-label="Scroll text or pause">▶</button>
+  <button id="topBtn" type="button" aria-label="Text back to top">Top</button>
+</div>
+
+<div id="msg" role="status"></div>
+
+<section class="sheet" id="set" aria-label="Script and settings">
+  <div class="top"><h2>Script and settings</h2><button class="go" id="close" type="button">Done</button></div>
+  <div class="grid">
+    <div>
+      <div class="picks" id="picks" role="radiogroup" aria-label="Script"></div>
+      <textarea id="script" spellcheck="true" aria-label="Script text"></textarea>
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap;margin-top:8px">
+        <span class="meta" id="stats"></span>
+        <span class="row"><button id="reset" type="button">Remove from list</button><button id="openFile" type="button">Open .txt file</button></span>
+      </div>
+      <input type="file" id="file" accept=".txt,text/plain" multiple hidden>
+      <p class="meta">Tap "Open .txt file" and pick scripts from the Dropbox app (Work › Special Needs Planning › SerenitasSNP › Marketing › YouTube, the "Teleprompter - …" files). You can pick several at once. Each one becomes a button here and stays on this phone. Edits are saved as you type. "..." on its own line shows as a pause mark.</p>
+    </div>
+    <div style="display:grid;gap:10px;align-content:start">
+      <label>Scroll speed <span class="row"><input type="range" id="speed" min="5" max="200" value="40"><output id="speedO"></output></span></label>
+      <label>Text size <span class="row"><input type="range" id="size" min="18" max="110" value="40"><output id="sizeO"></output></span></label>
+      <label>Text color <span class="row"><input type="color" id="tcol" value="#ffffff"><span class="dots" id="dots"></span></span></label>
+      <label>Background color <span class="row"><input type="color" id="bcol" value="#000000"></span></label>
+      <label>Background see-through <span class="row"><input type="range" id="bop" min="0" max="100" value="45"><output id="bopO"></output></span></label>
+      <label>Text area <select id="area"><option value="top">Top, under the camera</option><option value="left">Left half</option><option value="right">Right half</option></select></label>
+      <label>Text area height (top only) <span class="row"><input type="range" id="boxh" min="20" max="90" value="40"><output id="boxhO"></output></span></label>
+      <label>Side margins <span class="row"><input type="range" id="margin" min="0" max="30" value="5"><output id="marginO"></output></span></label>
+      <label class="chk"><input type="checkbox" id="eyeon" checked> Show eye-line guide</label>
+      <label>Eye-line height <span class="row"><input type="range" id="eye" min="5" max="70" value="20"><output id="eyeO"></output></span></label>
+      <label>Guide color <span class="row"><input type="color" id="ecol" value="#ffe600"></span></label>
+      <label class="chk"><input type="checkbox" id="ctr"> Center the text</label>
+      <label class="chk"><input type="checkbox" id="mir"> Mirror text (glass prompter rigs)</label>
+      <label>Countdown before recording <span class="row"><input type="range" id="delay" min="0" max="10" value="3"><output id="delayO"></output></span></label>
+      <label class="chk"><input type="checkbox" id="autoScroll" checked> Start scrolling when recording starts</label>
+      <label>Screen direction <select id="orient"><option value="landscape">Landscape (locks sideways)</option><option value="portrait">Portrait (locks upright)</option><option value="any">Follow the phone</option></select></label>
+      <label>Video quality <select id="res"><option value="1080">1080p</option><option value="720">720p</option><option value="2160">4K (if the camera allows)</option></select></label>
+      <label class="chk"><input type="checkbox" id="mirPrev" checked> Mirror my preview on the front camera (video is saved unmirrored)</label>
+      <p class="meta" id="camInfo"></p>
+    </div>
+  </div>
+</section>
+
+<section class="sheet" id="done" aria-label="Your take">
+  <div class="top"><h2>Your take</h2><button class="go" id="again" type="button">Record again</button></div>
+  <video id="play" controls playsinline></video>
+  <div class="acts">
+    <button class="go" id="save" type="button">Save to phone</button>
+    <button id="share" type="button">Share… (Dropbox, Drive)</button>
+    <button id="discard" type="button">Delete this take</button>
+  </div>
+  <p class="meta" id="doneInfo"></p>
+</section>
+
+<div id="start">
+  <div>
+    <h1>Prompter Cam</h1>
+    <p>Your script scrolls over the camera while you record. The video saves to your phone.</p>
+    <p><button class="go" id="begin" type="button" style="min-height:60px;font-size:20px;padding:0 28px">Start camera</button></p>
+    <p class="meta">Chrome will ask to use the camera and microphone.</p>
+  </div>
+</div>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+const msg=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(msg.t);msg.t=setTimeout(()=>m.style.display='none',3500)};
+const ids=['speed','size','tcol','bcol','bop','area','boxh','margin','eyeon','eye','ecol','ctr','mir','delay','autoScroll','orient','res','mirPrev'];
+const KEY='pcam.v1',TK='pcam.texts.v1';
+const OWN={id:'own',n:'Scratch pad',t:'Paste any script'};
+let lib=[];try{lib=JSON.parse(localStorage.getItem('pcam.lib.v1')||'[]')}catch(_){}
+const all=()=>[...lib,OWN];
+const val=e=>e.type==='checkbox'?e.checked:e.value;
+let S={},texts={},cur='own';
+try{S=JSON.parse(localStorage.getItem(KEY)||'{}');texts=JSON.parse(localStorage.getItem(TK)||'{}')}catch(_){}
+for(const k of ids)if(k in S){const e=$(k);e.type==='checkbox'?e.checked=S[k]:e.value=S[k]}
+if(all().some(s=>s.id===S.cur))cur=S.cur;else if(lib.length)cur=lib[0].id;
+let facing=S.facing==='environment'?'environment':'user';
+function save(){try{const s={cur,facing};for(const k of ids)s[k]=val($(k));localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(TK,JSON.stringify(texts));localStorage.setItem('pcam.lib.v1',JSON.stringify(lib))}catch(_){}}
+
+/* ---------- scripts ---------- */
+const escH=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function drawPicks(){$('picks').innerHTML=all().map(s=>`<button type="button" role="radio" data-id="${escH(s.id)}" aria-checked="${s.id===cur}"><b>${s.id==='own'?'Scratch pad':'Script'}</b>${escH(s.id==='own'?s.t:s.n)}</button>`).join('')}
+function pick(id){
+  cur=id;drawPicks();
+  $('script').value=texts[id]||'';
+  $('reset').hidden=id==='own';labels();save();render();
+}
+$('picks').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(b.dataset.id)});
+$('script').addEventListener('input',()=>{texts[cur]=$('script').value;labels();save();render()});
+$('reset').addEventListener('click',()=>{if(cur==='own')return;const s=lib.find(x=>x.id===cur);lib=lib.filter(x=>x.id!==cur);delete texts[cur];msg('Removed "'+(s?s.n:'script')+'" from this phone');pick(lib[0]?lib[0].id:'own')});
+$('openFile').addEventListener('click',()=>$('file').click());
+$('file').addEventListener('change',async()=>{
+  for(const f of $('file').files){
+    const n=f.name.replace(/\.txt$/i,'').replace(/^teleprompter\s*-\s*/i,'').trim()||'Script';
+    const id='f:'+n.toLowerCase();
+    texts[id]=(await f.text()).replace(/\r\n?/g,'\n');
+    if(!lib.some(x=>x.id===id))lib.push({id,n});else lib.find(x=>x.id===id).n=n;
+    lib.sort((a,b)=>a.n.localeCompare(b.n,undefined,{numeric:true}));
+    cur=id;
+  }
+  $('file').value='';pick(cur);msg('Script saved on this phone');
+});
+$('dots').innerHTML=['#ffffff','#ffe600','#7CFC00','#00e5ff','#ff9ec7'].map(c=>`<button type="button" data-c="${c}" aria-label="Text color" style="background:${c}"></button>`).join('');
+$('dots').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;e.preventDefault();$('tcol').value=b.dataset.c;save();layout()});
+
+function labels(){
+  for(const [k,u] of [['speed',''],['size','px'],['bop','%'],['boxh','%'],['margin','%'],['eye','%'],['delay','s']])$(k+'O').textContent=$(k).value+u;
+  const w=$('script').value.trim().split(/\s+/).filter(Boolean).length;
+  $('stats').textContent=w+' words · about '+Math.max(1,Math.round(w/150))+' min';
+  $('spd').textContent=(playing?'❚❚ ':'▶ ')+$('speed').value;
+}
+for(const k of ids)$(k).addEventListener('input',()=>{labels();save();layout()});
+for(const k of ['res'])$(k).addEventListener('change',()=>openCam());
+$('orient').addEventListener('change',()=>lockOrient());
+
+/* ---------- prompter ---------- */
+const box=$('box'),tx=$('text');
+let playing=false,y=0,last=0,raf=0;
+function render(){
+  const esc=s=>s.replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+  if(!$('script').value.trim()){tx.innerHTML='<div>Tap Script below to open or paste your script.</div>';layout();return}
+  tx.innerHTML=$('script').value.replace(/\s+$/,'').split('\n').map(l=>l.trim()==='...'?'<div class="brk"></div>':l.trim()?'<div>'+esc(l)+'</div>':'<div class="gap"></div>').join('');
+  layout();
+}
+function hexA(h,a){const n=parseInt(h.slice(1),16);return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`}
+function layout(){
+  const area=$('area').value;
+  box.className=area==='top'?'':area;
+  if(area==='top')box.style.height=$('boxh').value+'%';else box.style.height='';
+  box.style.background=hexA($('bcol').value,1-$('bop').value/100);
+  box.style.transform=$('mir').checked?'scaleX(-1)':'';
+  tx.style.fontSize=$('size').value+'px';tx.style.color=$('tcol').value;
+  tx.classList.toggle('ctr',$('ctr').checked);
+  tx.style.paddingLeft=tx.style.paddingRight=$('margin').value+'%';
+  const h=box.clientHeight,eye=$('eye').value/100;
+  const m=$('mark');m.style.display=$('eyeon').checked?'':'none';m.style.top=(eye*100)+'%';m.style.setProperty('--y',$('ecol').value);
+  tx.style.paddingTop=(h*eye)+'px';tx.style.paddingBottom=Math.ceil(h*(1-eye))+'px';
+  draw();
+}
+function draw(){const max=Math.max(0,tx.scrollHeight-box.clientHeight);y=Math.min(Math.max(0,y),max);tx.style.transform='translateY('+(-y)+'px)';if(y>=max&&playing&&max>0)pause()}
+function tick(t){if(!playing)return;const dt=last?Math.min(.1,(t-last)/1000):0;last=t;y+=dt*$('speed').value*($('size').value/40);draw();raf=requestAnimationFrame(tick)}
+function play(){playing=true;last=0;cancelAnimationFrame(raf);raf=requestAnimationFrame(tick);labels()}
+function pause(){playing=false;cancelAnimationFrame(raf);labels()}
+function nudge(d){const e=$('speed');e.value=Math.min(200,Math.max(5,+e.value+d));labels();save()}
+$('spd').addEventListener('click',()=>playing?pause():play());
+$('slow').addEventListener('click',()=>nudge(-5));
+$('fast').addEventListener('click',()=>nudge(5));
+$('topBtn').addEventListener('click',()=>{y=0;draw()});
+// tap the text to pause/play, drag to move it
+let drag=null;
+box.addEventListener('pointerdown',e=>{drag={id:e.pointerId,y:e.clientY,y0:y,moved:false};try{box.setPointerCapture(e.pointerId)}catch(_){}});
+box.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const d=e.clientY-drag.y;if(!drag.moved&&Math.abs(d)>8){drag.moved=true;drag.y=e.clientY;drag.y0=y;return}if(drag.moved){y=drag.y0-(e.clientY-drag.y);draw()}});
+function up(e){if(!drag||e.pointerId!==drag.id)return;const m=drag.moved;drag=null;if(!m&&e.type==='pointerup')playing?pause():play()}
+box.addEventListener('pointerup',up);box.addEventListener('pointercancel',up);
+addEventListener('resize',layout);
+
+/* ---------- camera ---------- */
+const cam=$('cam');let stream=null;
+async function openCam(){
+  try{
+    stream?.getTracks().forEach(t=>t.stop());
+    const r=+$('res').value,big=r===2160?3840:r===720?1280:1920,small=r===2160?2160:r===720?720:1080;
+    stream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:{ideal:facing},width:{ideal:big},height:{ideal:small},frameRate:{ideal:30}},
+      audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+    cam.srcObject=stream;
+    cam.classList.toggle('selfie',facing==='user'&&$('mirPrev').checked);
+    const s=stream.getVideoTracks()[0].getSettings();
+    $('camInfo').textContent='Camera: '+(facing==='user'?'front':'back')+', '+(s.width||'?')+'×'+(s.height||'?')+' at '+Math.round(s.frameRate||0)+' fps';
+    return true;
+  }catch(e){msg('Camera not available: '+(e.name||e.message));return false}
+}
+$('mirPrev').addEventListener('input',()=>cam.classList.toggle('selfie',facing==='user'&&$('mirPrev').checked));
+$('flip').addEventListener('click',async()=>{if(rec&&rec.state==='recording')return msg('Stop recording first');facing=facing==='user'?'environment':'user';save();await openCam()});
+async function lockOrient(){
+  const o=$('orient').value;
+  try{if(o==='any'){screen.orientation?.unlock?.()}else{if(!document.fullscreenElement)await document.documentElement.requestFullscreen({navigationUI:'hide'});await screen.orientation.lock(o)}}catch(_){}
+  setTimeout(layout,300);
+}
+let wake=null;async function keepAwake(){try{wake=await navigator.wakeLock?.request('screen')}catch(_){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){keepAwake();if(stream&&!stream.active)openCam()}});
+$('begin').addEventListener('click',async()=>{
+  await lockOrient();keepAwake();
+  if(await openCam())$('start').style.display='none';
+});
+
+/* ---------- recording ---------- */
+let rec=null,chunks=[],blob=null,t0=0,tT=0,cdT=0,mime='';
+function pickMime(){for(const m of['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'])if(window.MediaRecorder&&MediaRecorder.isTypeSupported(m))return m;return ''}
+function fmt(s){return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')}
+function startRec(){
+  if(!stream)return msg('Start the camera first');
+  let n=+$('delay').value;const c=$('count');
+  const go=()=>{
+    c.style.display='none';clearInterval(cdT);
+    mime=pickMime();chunks=[];
+    const r=+$('res').value;
+    try{rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:r===2160?35e6:r===720?6e6:12e6,audioBitsPerSecond:128000})}catch(e){return msg('Recording not supported: '+e.message)}
+    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+    rec.onstop=finish;rec.start(1000);
+    $('rec').classList.add('on');$('rec').setAttribute('aria-label','Stop recording');
+    t0=Date.now();$('time').classList.add('on');$('time').textContent='0:00';tT=setInterval(()=>$('time').textContent=fmt((Date.now()-t0)/1000),500);
+    if($('autoScroll').checked)play();
+  };
+  if(!n)return go();
+  c.style.display='grid';c.textContent=n;
+  cdT=setInterval(()=>{n--;if(n<=0)go();else c.textContent=n},1000);
+}
+function stopRec(){if(rec&&rec.state!=='inactive')rec.stop();pause();clearInterval(tT);$('time').classList.remove('on');$('rec').classList.remove('on');$('rec').setAttribute('aria-label','Record')}
+function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+p(d.getMinutes())}
+let fname='';
+function finish(){
+  const type=(rec&&rec.mimeType)||mime||'video/webm';
+  blob=new Blob(chunks,{type});
+  const ext=type.includes('mp4')?'mp4':'webm';
+  const sc=all().find(s=>s.id===cur)||OWN;
+  fname=(sc.id==='own'?'Take':sc.n)+' '+stamp()+'.'+ext;
+  $('play').src=URL.createObjectURL(blob);
+  $('doneInfo').textContent=fname+' · '+(blob.size/1048576).toFixed(1)+' MB · '+fmt((Date.now()-t0)/1000)+(ext==='webm'?' · WebM format (YouTube accepts it)':'');
+  $('done').classList.add('on');
+}
+$('rec').addEventListener('click',()=>{
+  if(cdT&&$('count').style.display==='grid'){clearInterval(cdT);cdT=0;$('count').style.display='none';return}
+  rec&&rec.state==='recording'?stopRec():startRec()});
+$('save').addEventListener('click',()=>{const a=document.createElement('a');a.href=$('play').src;a.download=fname;document.body.append(a);a.click();a.remove();msg('Saved to Downloads')});
+$('share').addEventListener('click',async()=>{
+  try{const f=new File([blob],fname,{type:blob.type});if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f],title:fname});else msg('Sharing files is not available here. Use Save to phone.')}catch(e){if(e.name!=='AbortError')msg('Share failed: '+e.message)}});
+function closeDone(){$('done').classList.remove('on');$('play').pause();y=0;draw()}
+$('again').addEventListener('click',closeDone);
+$('discard').addEventListener('click',()=>{URL.revokeObjectURL($('play').src);blob=null;closeDone();msg('Take deleted')});
+
+/* ---------- settings sheet ---------- */
+$('setBtn').addEventListener('click',()=>{if(rec&&rec.state==='recording')return msg('Stop recording first');pause();$('set').classList.add('on')});
+$('close').addEventListener('click',()=>{$('set').classList.remove('on');render();lockOrient()});
+
+// remote / keyboard: space, enter, page-down = record/stop text; arrows = speed
+addEventListener('keydown',e=>{
+  if($('set').classList.contains('on')||$('done').classList.contains('on'))return;
+  if(e.key==='PageDown'||e.key===' '||e.key==='MediaPlayPause'){e.preventDefault();playing?pause():play()}
+  else if(e.key==='PageUp'){e.preventDefault();y-=120;draw()}
+  else if(e.key==='ArrowUp')nudge(5);else if(e.key==='ArrowDown')nudge(-5);
+});
+labels();pick(cur);
+}
+</script>
+</body>
+</html>
