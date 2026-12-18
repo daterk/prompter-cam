@@ -311,6 +311,7 @@ function takeCount(){$('takesBtn').textContent='Takes'+(takes.length?' ('+takes.
   if(lost)msg(lost===1?'One take was not finished when the app closed, so it could not be kept.':lost+' takes were not finished when the app closed, so they could not be kept.');
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(_){}
 })();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 /* ---------- recording ---------- */
 let rec=null,chunks=[],t0=0,tT=0,cdT=0,mime='',writer=null,wq=Promise.resolve(),wErr=null,curTake=null,starting=false;
@@ -387,13 +388,36 @@ async function openTake(id,fresh){
   if(fresh)msg('Take kept in My takes');
 }
 $('tkLabel').addEventListener('input',()=>{const t=byId(shown);if(!t)return;t.label=clean($('tkLabel').value);$('tkName').textContent=fileName(t);saveTakes()});
+// Saving streams the take from the phone's storage in pieces, so even very large takes save.
+// 1) a "save as" picker where the browser has one (we can confirm when it's finished),
+// 2) otherwise a streamed download served by sw.js (shows in Chrome's download notification),
+// 3) last resort: a plain download link.
+let saving=false;
 async function saveTake(t){
-  try{
-    const f=await takeFile(t),u=URL.createObjectURL(f);
-    const a=document.createElement('a');a.href=u;a.download=fileName(t);document.body.append(a);a.click();a.remove();
-    t.saved=Date.now();saveTakes();
-    msg('Chrome is saving "'+fileName(t)+'" to Downloads. A big take can take a minute: watch for Chrome\'s download notification before deleting it here.');
-  }catch(e){msg('Could not save: '+(e.message||e))}
+  if(saving)return msg('Already saving a take. Please wait for it to finish.');
+  const name=fileName(t);
+  let f;try{f=await takeFile(t)}catch(_){return msg('This take could not be opened.')}
+  if(window.showSaveFilePicker&&!t.mem){
+    let h;
+    try{h=await showSaveFilePicker({suggestedName:name,types:[{description:'Video',accept:{[t.ext==='mp4'?'video/mp4':'video/webm']:['.'+t.ext]}}]})}
+    catch(e){if(e.name==='AbortError')return;h=null}
+    if(h){
+      saving=true;
+      try{
+        const w=await h.createWritable();let done=0,lastP=-1;
+        const count=new TransformStream({transform(c,ctl){done+=c.byteLength;const p=Math.floor(done/f.size*100);if(p!==lastP){lastP=p;msg('Saving "'+name+'": '+p+'%. Keep the app open.')}ctl.enqueue(c)}});
+        await f.stream().pipeThrough(count).pipeTo(w);
+        t.saved=Date.now();saveTakes();msg('Saved "'+name+'" ('+mb(f.size)+'). It is safe to delete it from My takes now.');
+      }catch(e){msg('Save did not finish: '+(e.message||e)+'. The take is still in My takes. Try again.')}
+      saving=false;return;
+    }
+  }
+  const sw=navigator.serviceWorker&&navigator.serviceWorker.controller&&!t.mem;
+  const a=document.createElement('a');
+  a.href=sw?'dl/'+encodeURIComponent(t.id)+'?name='+encodeURIComponent(name):URL.createObjectURL(f);
+  a.download=name;document.body.append(a);a.click();a.remove();
+  t.saved=Date.now();saveTakes();
+  msg('Chrome is downloading "'+name+'" ('+mb(f.size)+'). Pull down your notifications to watch it. Keep the take here until Chrome says "Download complete".');
 }
 async function shareTake(t){
   try{const f0=await takeFile(t),f=new File([f0],fileName(t),{type:t.type});if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f],title:fileName(t)});else msg('Sharing files is not available here. Use Save to phone.')}catch(e){if(e.name!=='AbortError')msg('Share failed: '+e.message)}
