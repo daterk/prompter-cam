@@ -34,7 +34,7 @@ button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
 #count{position:fixed;inset:0;display:none;place-items:center;font-size:30vmin;font-weight:800;color:var(--y);pointer-events:none;text-shadow:0 0 20px #000}
 #spd{min-width:3.2em;text-align:center;font-variant-numeric:tabular-nums}
 /* panels */
-.sheet{position:fixed;inset:0;background:#141414;overflow:auto;padding:16px 16px 100px;display:none;z-index:5}
+.sheet{position:fixed;inset:0;background:#141414;overflow:auto;padding:16px 16px 100px;display:none;z-index:7}
 .sheet.on{display:block}
 .sheet h2{font-size:24px;margin:4px 0 12px}
 .top{display:flex;justify-content:space-between;align-items:center;gap:10px;position:sticky;top:-16px;background:#141414;padding:8px 0;z-index:1}
@@ -56,6 +56,15 @@ select{font:inherit;min-height:44px;border-radius:8px;background:#000;color:#fff
 .meta{font-size:13px;opacity:.7;font-weight:400}
 .dots{display:flex;gap:8px;flex-wrap:wrap}.dots button{width:44px;height:44px;padding:0;border-radius:50%}
 #done video{width:100%;max-height:50vh;background:#000;border-radius:10px}
+.big{font-size:22px;font-weight:700;margin:4px 0 10px;overflow-wrap:anywhere}
+input[type=text]{font:inherit;font-weight:400;min-height:44px;border-radius:8px;background:#000;color:#fff;border:2px solid #fff4;padding:0 12px;width:100%;max-width:480px}
+.take{border:2px solid #fff3;border-radius:12px;padding:12px 14px;margin:0 0 12px;max-width:900px}
+.take h3{font-size:18px;margin:0 0 4px;overflow-wrap:anywhere}
+.take .acts{margin:10px 0 0}
+.badge{display:inline-block;font-size:13px;font-weight:700;padding:1px 8px;border-radius:6px;background:#ff9f0a;color:#111}
+.badge.ok{background:#30d158}
+.danger{border-color:#ff453a;color:#ff8a80}
+#bar button:disabled{opacity:.4}
 .acts{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
 #start{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;z-index:6;background:#000}
 #start h1{font-size:34px;margin:0 0 8px}
@@ -79,6 +88,7 @@ select{font:inherit;min-height:44px;border-radius:8px;background:#000;color:#fff
   <button id="fast" type="button" aria-label="Faster">+</button>
   <button id="spd" type="button" aria-label="Scroll text or pause">▶</button>
   <button id="topBtn" type="button" aria-label="Text back to top">Top</button>
+  <button id="takesBtn" type="button" aria-label="My takes">Takes</button>
 </div>
 
 <div id="msg" role="status"></div>
@@ -120,15 +130,24 @@ select{font:inherit;min-height:44px;border-radius:8px;background:#000;color:#fff
   </div>
 </section>
 
-<section class="sheet" id="done" aria-label="Your take">
-  <div class="top"><h2>Your take</h2><button class="go" id="again" type="button">Record again</button></div>
+<section class="sheet" id="done" aria-label="Take">
+  <div class="top"><h2 id="tkHead">Your take</h2><span class="row"><button id="toList" type="button">All takes</button><button class="go" id="again" type="button">Record again</button></span></div>
+  <p class="big" id="tkName"></p>
+  <label>Label (optional, goes in the file name) <input type="text" id="tkLabel" maxlength="60" placeholder="e.g. Intro v2, best one" autocomplete="off"></label>
+  <p class="meta" id="doneInfo"></p>
   <video id="play" controls playsinline></video>
   <div class="acts">
     <button class="go" id="save" type="button">Save to phone</button>
     <button id="share" type="button">Share… (Dropbox, Drive)</button>
-    <button id="discard" type="button">Delete this take</button>
+    <button class="danger" id="discard" type="button">Delete this take</button>
   </div>
-  <p class="meta" id="doneInfo"></p>
+  <p class="meta">Takes stay in My takes until you delete them. Save to phone puts a copy in the phone's Downloads (Gallery › Download). Delete takes here after saving, so they don't fill up the phone.</p>
+</section>
+
+<section class="sheet" id="takesS" aria-label="My takes">
+  <div class="top"><h2>My takes</h2><button class="go" id="takesClose" type="button">Back to camera</button></div>
+  <p class="meta" id="takesInfo"></p>
+  <div id="takeList"></div>
 </section>
 
 <div id="start">
@@ -137,6 +156,7 @@ select{font:inherit;min-height:44px;border-radius:8px;background:#000;color:#fff
     <p>Your script scrolls over the camera while you record. The video saves to your phone.</p>
     <p><button class="go" id="begin" type="button" style="min-height:60px;font-size:20px;padding:0 28px">Start camera</button></p>
     <p class="meta">Chrome will ask to use the camera and microphone.</p>
+    <p><button id="startTakes" type="button">My takes</button></p>
   </div>
 </div>
 
@@ -264,20 +284,63 @@ $('begin').addEventListener('click',async()=>{
   if(await openCam())$('start').style.display='none';
 });
 
+/* ---------- takes (kept in the app's own storage on the phone) ---------- */
+const TAKES='pcam.takes.v1';
+let takes=[];try{takes=JSON.parse(localStorage.getItem(TAKES)||'[]')}catch(_){}
+const saveTakes=()=>{try{localStorage.setItem(TAKES,JSON.stringify(takes))}catch(_){}};
+const mem={};// fallback when the browser has no file storage: kept only until the app closes
+let dirP=null;
+function getDir(){if(!dirP)dirP=(navigator.storage&&navigator.storage.getDirectory?navigator.storage.getDirectory():Promise.reject()).catch(()=>null);return dirP}
+async function takeFile(t){if(mem[t.id])return mem[t.id];const d=await getDir();if(!d)throw new Error('missing');return (await d.getFileHandle(t.id)).getFile()}
+async function dropFile(t){delete mem[t.id];try{const d=await getDir();if(d)await d.removeEntry(t.id)}catch(_){}}
+const clean=s=>String(s).replace(/[\\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim();
+function stamp(ms){const d=new Date(ms||Date.now()),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds())}
+const fileName=t=>clean(t.script+(t.label?' - '+t.label:'')+' '+stamp(t.created))+'.'+t.ext;
+const mb=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
+const when=ms=>new Date(ms).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+function takeCount(){$('takesBtn').textContent='Takes'+(takes.length?' ('+takes.length+')':'')}
+// tidy up on start: drop takes whose recording never finished (app closed mid-take) or whose file is gone
+(async()=>{
+  const d=await getDir();let lost=0;
+  for(const t of [...takes]){
+    let ok=!t.mem&&t.state==='ok'&&!!d;
+    if(ok){try{const f=await (await d.getFileHandle(t.id)).getFile();ok=f.size>0;t.size=f.size}catch(_){ok=false}}
+    if(!ok){lost++;takes=takes.filter(x=>x!==t);if(d)try{await d.removeEntry(t.id)}catch(_){}}
+  }
+  saveTakes();takeCount();
+  if(lost)msg(lost===1?'One take was not finished when the app closed, so it could not be kept.':lost+' takes were not finished when the app closed, so they could not be kept.');
+  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(_){}
+})();
+
 /* ---------- recording ---------- */
-let rec=null,chunks=[],blob=null,t0=0,tT=0,cdT=0,mime='';
+let rec=null,chunks=[],t0=0,tT=0,cdT=0,mime='',writer=null,wq=Promise.resolve(),wErr=null,curTake=null,starting=false;
 function pickMime(){for(const m of['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'])if(window.MediaRecorder&&MediaRecorder.isTypeSupported(m))return m;return ''}
 function fmt(s){return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')}
 function startRec(){
   if(!stream)return msg('Start the camera first');
   let n=+$('delay').value;const c=$('count');
-  const go=()=>{
-    c.style.display='none';clearInterval(cdT);
-    mime=pickMime();chunks=[];
+  const go=async()=>{
+    c.style.display='none';clearInterval(cdT);cdT=0;
+    if(starting)return;starting=true;
+    mime=pickMime();chunks=[];wErr=null;wq=Promise.resolve();writer=null;
     const r=+$('res').value;
-    try{rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:r===2160?35e6:r===720?6e6:12e6,audioBitsPerSecond:128000})}catch(e){return msg('Recording not supported: '+e.message)}
-    rec.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
-    rec.onstop=finish;rec.start(1000);
+    try{rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:r===2160?35e6:r===720?6e6:12e6,audioBitsPerSecond:128000})}catch(e){starting=false;return msg('Recording not supported: '+e.message)}
+    const type=rec.mimeType||mime||'video/webm',ext=type.includes('mp4')?'mp4':'webm';
+    const sc=all().find(s=>s.id===cur)||OWN;
+    curTake={id:'take-'+Date.now()+'.'+ext,script:sc.id==='own'?'Take':sc.n,label:'',created:Date.now(),ext,type,size:0,dur:0,saved:0,state:'recording'};
+    try{const d=await getDir();if(d)writer=await (await d.getFileHandle(curTake.id,{create:true})).createWritable()}catch(_){writer=null}
+    if(!writer){curTake.mem=true;msg('This browser can only keep takes until the app closes. Save each one to the phone.')}
+    takes.unshift(curTake);saveTakes();takeCount();
+    const t=curTake;
+    rec.ondataavailable=e=>{
+      if(!e.data||!e.data.size)return;
+      t.size+=e.data.size;
+      if(!writer){chunks.push(e.data);return}
+      const w=writer,d=e.data;
+      wq=wq.then(()=>wErr?0:w.write(d)).catch(err=>{if(!wErr){wErr=err;msg('Phone storage is full. Recording stopped.');stopRec()}});
+    };
+    rec.onstop=finish;rec.start(1000);starting=false;
+    $('setBtn').disabled=$('takesBtn').disabled=true;
     $('rec').classList.add('on');$('rec').setAttribute('aria-label','Stop recording');
     t0=Date.now();$('time').classList.add('on');$('time').textContent='0:00';tT=setInterval(()=>$('time').textContent=fmt((Date.now()-t0)/1000),500);
     if($('autoScroll').checked)play();
@@ -287,27 +350,87 @@ function startRec(){
   cdT=setInterval(()=>{n--;if(n<=0)go();else c.textContent=n},1000);
 }
 function stopRec(){if(rec&&rec.state!=='inactive')rec.stop();pause();clearInterval(tT);$('time').classList.remove('on');$('rec').classList.remove('on');$('rec').setAttribute('aria-label','Record')}
-function stamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+p(d.getMinutes())}
-let fname='';
-function finish(){
-  const type=(rec&&rec.mimeType)||mime||'video/webm';
-  blob=new Blob(chunks,{type});
-  const ext=type.includes('mp4')?'mp4':'webm';
-  const sc=all().find(s=>s.id===cur)||OWN;
-  fname=(sc.id==='own'?'Take':sc.n)+' '+stamp()+'.'+ext;
-  $('play').src=URL.createObjectURL(blob);
-  $('doneInfo').textContent=fname+' · '+(blob.size/1048576).toFixed(1)+' MB · '+fmt((Date.now()-t0)/1000)+(ext==='webm'?' · WebM format (YouTube accepts it)':'');
-  $('done').classList.add('on');
+async function finish(){
+  const t=curTake;if(!t)return;
+  t.dur=(Date.now()-t0)/1000;
+  try{await wq;if(writer)await writer.close()}catch(e){wErr=wErr||e}
+  writer=null;
+  if(t.mem)mem[t.id]=new Blob(chunks,{type:t.type});
+  chunks=[];
+  t.state='ok';
+  if(!t.mem){try{const f=await takeFile(t);t.size=f.size}catch(_){}}
+  if(!t.size){takes=takes.filter(x=>x!==t);await dropFile(t);msg('Nothing was recorded.')}
+  saveTakes();takeCount();curTake=null;
+  $('setBtn').disabled=$('takesBtn').disabled=false;
+  if(t.size)openTake(t.id,true);
 }
 $('rec').addEventListener('click',()=>{
   if(cdT&&$('count').style.display==='grid'){clearInterval(cdT);cdT=0;$('count').style.display='none';return}
   rec&&rec.state==='recording'?stopRec():startRec()});
-$('save').addEventListener('click',()=>{const a=document.createElement('a');a.href=$('play').src;a.download=fname;document.body.append(a);a.click();a.remove();msg('Saved to Downloads')});
-$('share').addEventListener('click',async()=>{
-  try{const f=new File([blob],fname,{type:blob.type});if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f],title:fname});else msg('Sharing files is not available here. Use Save to phone.')}catch(e){if(e.name!=='AbortError')msg('Share failed: '+e.message)}});
+addEventListener('beforeunload',e=>{if(rec&&rec.state==='recording'){e.preventDefault();e.returnValue=''}});
+
+/* ---------- one take ---------- */
+let shown=null,playUrl='';
+const byId=id=>takes.find(t=>t.id===id);
+function takeInfo(t){return fmt(t.dur||0)+' · '+mb(t.size||0)+' · '+when(t.created)+(t.ext==='webm'?' · WebM (YouTube accepts it)':'')}
+function savedText(t){return t.saved?'<span class="badge ok">Sent to Downloads '+escH(when(t.saved))+'</span>':'<span class="badge">Not saved to phone yet</span>'}
+async function openTake(id,fresh){
+  const t=byId(id);if(!t)return;
+  shown=id;
+  $('tkHead').textContent=fresh?'Your take':'Take';
+  $('tkName').textContent=fileName(t);
+  $('tkLabel').value=t.label||'';
+  $('doneInfo').innerHTML=escH(takeInfo(t))+' · '+savedText(t);
+  if(playUrl)URL.revokeObjectURL(playUrl);playUrl='';
+  $('takesS').classList.remove('on');$('done').classList.add('on');
+  try{playUrl=URL.createObjectURL(await takeFile(t));$('play').src=playUrl}catch(_){$('play').removeAttribute('src');msg('This take could not be opened.')}
+  if(fresh)msg('Take kept in My takes');
+}
+$('tkLabel').addEventListener('input',()=>{const t=byId(shown);if(!t)return;t.label=clean($('tkLabel').value);$('tkName').textContent=fileName(t);saveTakes()});
+async function saveTake(t){
+  try{
+    const f=await takeFile(t),u=URL.createObjectURL(f);
+    const a=document.createElement('a');a.href=u;a.download=fileName(t);document.body.append(a);a.click();a.remove();
+    t.saved=Date.now();saveTakes();
+    msg('Chrome is saving "'+fileName(t)+'" to Downloads. A big take can take a minute: watch for Chrome\'s download notification before deleting it here.');
+  }catch(e){msg('Could not save: '+(e.message||e))}
+}
+async function shareTake(t){
+  try{const f0=await takeFile(t),f=new File([f0],fileName(t),{type:t.type});if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f],title:fileName(t)});else msg('Sharing files is not available here. Use Save to phone.')}catch(e){if(e.name!=='AbortError')msg('Share failed: '+e.message)}
+}
+async function deleteTake(t){
+  const q=t.saved?'Delete "'+fileName(t)+'" from the app?\n\nThe copy Chrome saved to Downloads stays on the phone.':'"'+fileName(t)+'" has NOT been saved to the phone.\n\nDelete it for good?';
+  if(!confirm(q))return false;
+  if(shown===t.id){$('play').pause();$('play').removeAttribute('src');$('play').load();if(playUrl)URL.revokeObjectURL(playUrl);playUrl='';shown=null}
+  takes=takes.filter(x=>x!==t);saveTakes();takeCount();await dropFile(t);msg('Take deleted');return true;
+}
 function closeDone(){$('done').classList.remove('on');$('play').pause();y=0;draw()}
+$('save').addEventListener('click',async()=>{const t=byId(shown);if(t){await saveTake(t);$('doneInfo').innerHTML=escH(takeInfo(t))+' · '+savedText(t)}});
+$('share').addEventListener('click',()=>{const t=byId(shown);if(t)shareTake(t)});
 $('again').addEventListener('click',closeDone);
-$('discard').addEventListener('click',()=>{URL.revokeObjectURL($('play').src);blob=null;closeDone();msg('Take deleted')});
+$('discard').addEventListener('click',async()=>{const t=byId(shown);if(t&&await deleteTake(t))closeDone()});
+$('toList').addEventListener('click',()=>{$('play').pause();$('done').classList.remove('on');showTakes()});
+
+/* ---------- My takes list ---------- */
+async function showTakes(){
+  $('takesS').classList.add('on');
+  $('takeList').innerHTML=takes.length?takes.map(t=>`<div class="take" data-id="${escH(t.id)}"><h3>${escH(fileName(t))}</h3><div class="meta">${escH(takeInfo(t))}</div><div style="margin-top:6px">${savedText(t)}</div><div class="acts"><button type="button" data-a="open">Play</button><button class="go" type="button" data-a="save">Save to phone</button><button type="button" data-a="share">Share…</button><button class="danger" type="button" data-a="del">Delete</button></div></div>`).join(''):'<p>No takes yet. Record one and it shows up here.</p>';
+  let info=takes.length+(takes.length===1?' take':' takes')+' · '+mb(takes.reduce((s,t)=>s+(t.size||0),0));
+  try{const e=await navigator.storage.estimate();if(e&&e.quota)info+=' · about '+mb(Math.max(0,e.quota-e.usage))+' free for more takes'}catch(_){}
+  $('takesInfo').textContent=info+'. Save takes to the phone, then delete them here to free space.';
+}
+$('takeList').addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const t=byId(b.closest('.take').dataset.id);if(!t)return;
+  const a=b.dataset.a;
+  if(a==='open')openTake(t.id);
+  else if(a==='save'){await saveTake(t);showTakes()}
+  else if(a==='share')shareTake(t);
+  else if(a==='del'&&await deleteTake(t))showTakes();
+});
+$('takesBtn').addEventListener('click',()=>{if(rec&&rec.state==='recording')return msg('Stop recording first');pause();showTakes()});
+$('startTakes').addEventListener('click',showTakes);
+$('takesClose').addEventListener('click',()=>{$('takesS').classList.remove('on');y=0;draw()});
 
 /* ---------- settings sheet ---------- */
 $('setBtn').addEventListener('click',()=>{if(rec&&rec.state==='recording')return msg('Stop recording first');pause();$('set').classList.add('on')});
@@ -315,12 +438,12 @@ $('close').addEventListener('click',()=>{$('set').classList.remove('on');render(
 
 // remote / keyboard: space, enter, page-down = record/stop text; arrows = speed
 addEventListener('keydown',e=>{
-  if($('set').classList.contains('on')||$('done').classList.contains('on'))return;
+  if($('set').classList.contains('on')||$('done').classList.contains('on')||$('takesS').classList.contains('on'))return;
   if(e.key==='PageDown'||e.key===' '||e.key==='MediaPlayPause'){e.preventDefault();playing?pause():play()}
   else if(e.key==='PageUp'){e.preventDefault();y-=120;draw()}
   else if(e.key==='ArrowUp')nudge(5);else if(e.key==='ArrowDown')nudge(-5);
 });
-labels();pick(cur);
+labels();pick(cur);takeCount();
 }
 </script>
 </body>
