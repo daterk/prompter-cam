@@ -64,6 +64,7 @@ input[type=text]{font:inherit;font-weight:400;min-height:44px;border-radius:8px;
 .badge{display:inline-block;font-size:13px;font-weight:700;padding:1px 8px;border-radius:6px;background:#ff9f0a;color:#111}
 .badge.ok{background:#30d158}
 .danger{border-color:#ff453a;color:#ff8a80}
+.note{border:2px solid var(--y);border-radius:10px;padding:10px 12px;max-width:900px}
 #bar button:disabled{opacity:.4}
 .acts{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0}
 #start{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:24px;z-index:6;background:#000}
@@ -138,15 +139,17 @@ input[type=text]{font:inherit;font-weight:400;min-height:44px;border-radius:8px;
   <video id="play" controls playsinline></video>
   <div class="acts">
     <button class="go" id="save" type="button">Save to phone</button>
-    <button id="share" type="button">Share… (Dropbox, Drive)</button>
+    <button id="share" type="button">Send to Dropbox / Drive…</button>
     <button class="danger" id="discard" type="button">Delete this take</button>
   </div>
+  <p id="saveNote" class="note" hidden></p>
   <p class="meta">Takes stay in My takes until you delete them. Save to phone puts a copy in the phone's Downloads (Gallery › Download). Delete takes here after saving, so they don't fill up the phone.</p>
 </section>
 
 <section class="sheet" id="takesS" aria-label="My takes">
   <div class="top"><h2>My takes</h2><button class="go" id="takesClose" type="button">Back to camera</button></div>
   <p class="meta" id="takesInfo"></p>
+  <p id="listNote" class="note" hidden></p>
   <div id="takeList"></div>
 </section>
 
@@ -155,7 +158,7 @@ input[type=text]{font:inherit;font-weight:400;min-height:44px;border-radius:8px;
     <h1>Prompter Cam</h1>
     <p>Your script scrolls over the camera while you record. The video saves to your phone.</p>
     <p><button class="go" id="begin" type="button" style="min-height:60px;font-size:20px;padding:0 28px">Start camera</button></p>
-    <p class="meta">Chrome will ask to use the camera and microphone.</p>
+    <p class="meta">Chrome will ask to use the camera and microphone. <span id="ver"></span></p>
     <p><button id="startTakes" type="button">My takes</button></p>
   </div>
 </div>
@@ -163,7 +166,7 @@ input[type=text]{font:inherit;font-weight:400;min-height:44px;border-radius:8px;
 <script>
 {
 const $=i=>document.getElementById(i);
-const msg=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(msg.t);msg.t=setTimeout(()=>m.style.display='none',3500)};
+const msg=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(msg.t);msg.t=setTimeout(()=>m.style.display='none',6000)};
 const ids=['speed','size','tcol','bcol','bop','area','boxh','margin','eyeon','eye','ecol','ctr','mir','delay','autoScroll','orient','res','mirPrev'];
 const KEY='pcam.v1',TK='pcam.texts.v1';
 const OWN={id:'own',n:'Scratch pad',t:'Paste any script'};
@@ -374,7 +377,7 @@ addEventListener('beforeunload',e=>{if(rec&&rec.state==='recording'){e.preventDe
 let shown=null,playUrl='';
 const byId=id=>takes.find(t=>t.id===id);
 function takeInfo(t){return fmt(t.dur||0)+' · '+mb(t.size||0)+' · '+when(t.created)+(t.ext==='webm'?' · WebM (YouTube accepts it)':'')}
-function savedText(t){return t.saved?'<span class="badge ok">Sent to Downloads '+escH(when(t.saved))+'</span>':'<span class="badge">Not saved to phone yet</span>'}
+function savedText(t){return t.saved?'<span class="badge ok">Save started '+escH(when(t.saved))+'</span>':'<span class="badge">Not saved to phone yet</span>'}
 async function openTake(id,fresh){
   const t=byId(id);if(!t)return;
   shown=id;
@@ -388,42 +391,30 @@ async function openTake(id,fresh){
   if(fresh)msg('Take kept in My takes');
 }
 $('tkLabel').addEventListener('input',()=>{const t=byId(shown);if(!t)return;t.label=clean($('tkLabel').value);$('tkName').textContent=fileName(t);saveTakes()});
-// Saving streams the take from the phone's storage in pieces, so even very large takes save.
-// 1) a "save as" picker where the browser has one (we can confirm when it's finished),
-// 2) otherwise a streamed download served by sw.js (shows in Chrome's download notification),
-// 3) last resort: a plain download link.
-let saving=false;
+// Saving hands Chrome a download that it reads from the phone's storage in pieces, so large takes save.
+// The first tap uses a plain download link (the way that is proven on Android Chrome).
+// If Chrome reports the download failed, the next tap on the same take uses the streamed route in sw.js.
+// (The "save as" picker is not used: on Android it leaves an empty 0-byte file.)
+const VER='v5';
+function note(h){for(const i of['saveNote','listNote']){const e=$(i);e.innerHTML=h;e.hidden=!h}}
 async function saveTake(t){
-  if(saving)return msg('Already saving a take. Please wait for it to finish.');
   const name=fileName(t);
   let f;try{f=await takeFile(t)}catch(_){return msg('This take could not be opened.')}
-  if(window.showSaveFilePicker&&!t.mem){
-    let h;
-    try{h=await showSaveFilePicker({suggestedName:name,types:[{description:'Video',accept:{[t.ext==='mp4'?'video/mp4':'video/webm']:['.'+t.ext]}}]})}
-    catch(e){if(e.name==='AbortError')return;h=null}
-    if(h){
-      saving=true;
-      try{
-        const w=await h.createWritable();let done=0,lastP=-1;
-        const count=new TransformStream({transform(c,ctl){done+=c.byteLength;const p=Math.floor(done/f.size*100);if(p!==lastP){lastP=p;msg('Saving "'+name+'": '+p+'%. Keep the app open.')}ctl.enqueue(c)}});
-        await f.stream().pipeThrough(count).pipeTo(w);
-        t.saved=Date.now();saveTakes();msg('Saved "'+name+'" ('+mb(f.size)+'). It is safe to delete it from My takes now.');
-      }catch(e){msg('Save did not finish: '+(e.message||e)+'. The take is still in My takes. Try again.')}
-      saving=false;return;
-    }
-  }
-  const sw=navigator.serviceWorker&&navigator.serviceWorker.controller&&!t.mem;
+  if(!f.size)return msg('This take is empty, so there is nothing to save.');
+  t.tries=(t.tries||0)+1;
+  const sw=navigator.serviceWorker&&navigator.serviceWorker.controller&&!t.mem&&t.tries%2===0;
   const a=document.createElement('a');
-  a.href=sw?'dl/'+encodeURIComponent(t.id)+'?name='+encodeURIComponent(name):URL.createObjectURL(f);
+  a.href=sw?'dl/'+encodeURIComponent(t.id)+'?name='+encodeURIComponent(name):URL.createObjectURL(new File([f],name,{type:t.type}));
   a.download=name;document.body.append(a);a.click();a.remove();
   t.saved=Date.now();saveTakes();
-  msg('Chrome is downloading "'+name+'" ('+mb(f.size)+'). Pull down your notifications to watch it. Keep the take here until Chrome says "Download complete".');
+  note('<b>Chrome is saving "'+escH(name)+'" ('+mb(f.size)+') to Downloads.</b> Pull down your notifications to watch it. It is done when Chrome says "Download complete". If Chrome says it failed, tap Save to phone again and the app tries a second way'+(sw?' (this was the second way)':'')+'. Keep the take here until you have played the saved file.');
+  msg('Saving to Downloads. Watch your notifications.');
 }
 async function shareTake(t){
   try{const f0=await takeFile(t),f=new File([f0],fileName(t),{type:t.type});if(navigator.canShare&&navigator.canShare({files:[f]}))await navigator.share({files:[f],title:fileName(t)});else msg('Sharing files is not available here. Use Save to phone.')}catch(e){if(e.name!=='AbortError')msg('Share failed: '+e.message)}
 }
 async function deleteTake(t){
-  const q=t.saved?'Delete "'+fileName(t)+'" from the app?\n\nThe copy Chrome saved to Downloads stays on the phone.':'"'+fileName(t)+'" has NOT been saved to the phone.\n\nDelete it for good?';
+  const q=t.saved?'Delete "'+fileName(t)+'" from the app?\n\nOnly do this after you have played the saved copy in Downloads or Dropbox.':'"'+fileName(t)+'" has NOT been saved to the phone.\n\nDelete it for good?';
   if(!confirm(q))return false;
   if(shown===t.id){$('play').pause();$('play').removeAttribute('src');$('play').load();if(playUrl)URL.revokeObjectURL(playUrl);playUrl='';shown=null}
   takes=takes.filter(x=>x!==t);saveTakes();takeCount();await dropFile(t);msg('Take deleted');return true;
@@ -467,7 +458,7 @@ addEventListener('keydown',e=>{
   else if(e.key==='PageUp'){e.preventDefault();y-=120;draw()}
   else if(e.key==='ArrowUp')nudge(5);else if(e.key==='ArrowDown')nudge(-5);
 });
-labels();pick(cur);takeCount();
+labels();pick(cur);takeCount();$('ver').textContent='Version '+VER.slice(1)+'.';
 }
 </script>
 </body>
